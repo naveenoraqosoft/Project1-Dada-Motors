@@ -1,0 +1,105 @@
+// user object has two fields that was created to store the branch code(13185;A13185;B13185)  multiple picklist and usertype (Service, Insurance) picklist
+//
+//
+public class RoundRobinAssigner {
+    
+    private static Map<String, Integer> branchRoundRobinCounter = new Map<String, Integer>();
+    private static Integer insuranceRoundRobinCounter = 0;
+    
+    public static User getNextAssignee(String branchCode, List<User> eligibleUsers) {
+        if (eligibleUsers.isEmpty()) return null;
+        
+        Integer index = branchRoundRobinCounter.containsKey(branchCode) ? branchRoundRobinCounter.get(branchCode) : 0;
+        
+        // Assign and update counter
+        User assignedUser = eligibleUsers[index];
+        index = index + 1;
+        if (index >= eligibleUsers.size()) {
+            index = 0;
+        }
+        
+        branchRoundRobinCounter.put(branchCode, index);
+        
+        return assignedUser;
+    }
+    
+    public static User getNextInsuranceAssignee(List<User> insuranceUsers) {
+    if (insuranceUsers == null || insuranceUsers.isEmpty()) {
+        return null; // Return null if list is empty
+    }
+    
+    Integer index = insuranceRoundRobinCounter;
+    
+    // Assign and update counter
+    User assignedUser = insuranceUsers[index];
+    index = index + 1;
+    if (index >= insuranceUsers.size()) {
+        index = 0;
+    }
+    
+    insuranceRoundRobinCounter = index;
+    
+    return assignedUser;
+}
+    
+    public static Map<String, List<User>> getEligibleUsersByBranch(String userType) {
+    Map<String, List<User>> result = new Map<String, List<User>>();
+    
+    // Always initialize the list to avoid null pointer exceptions
+    if (userType == 'Insurance') {
+        result.put('ALL_INSURANCE', new List<User>());
+    }
+    
+    List<User> users = [
+        SELECT Id, Name, Branch_Codes__c, User_Type__c 
+        FROM User 
+        WHERE IsActive = true 
+        AND User_Type__c INCLUDES (:userType)
+    ];
+    
+    for (User u : users) {
+        if (userType == 'Insurance') {
+            result.get('ALL_INSURANCE').add(u);
+            continue;
+        }
+        
+        if (u.Branch_Codes__c == null) continue;
+        
+        List<String> branchCodes = u.Branch_Codes__c.split(';');
+        for (String branch : branchCodes) {
+            branch = branch.trim();
+            if (String.isNotBlank(branch)) {
+                if (!result.containsKey(branch)) {
+                    result.put(branch, new List<User>());
+                }
+                result.get(branch).add(u);
+            }
+        }
+    }
+    
+    return result;
+}
+    
+    // Main assignment method that handles both scenarios
+    public static User assignUser(String userType, String branchCode) {
+        Map<String, List<User>> usersByBranch = getEligibleUsersByBranch(userType);
+        
+        if (userType == 'Insurance') {
+            // Get all insurance users regardless of branch
+            List<User> insuranceUsers = usersByBranch.get('ALL_INSURANCE');
+            if (insuranceUsers != null && !insuranceUsers.isEmpty()) {
+                return getNextInsuranceAssignee(insuranceUsers);
+            }
+        } else {
+            // For Service Agents, use branch-specific assignment
+            if (usersByBranch.containsKey(branchCode)) {
+                List<User> branchUsers = usersByBranch.get(branchCode);
+                if (!branchUsers.isEmpty()) {
+                    return getNextAssignee(branchCode, branchUsers);
+                }
+            }
+        }
+        
+        return null; // No eligible users found
+    }
+}
